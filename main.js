@@ -30,13 +30,13 @@ const OTHER_AREA = { label: "Other", color: "#94a3b8", icon: "folder", folder: "
 let AREAS = { other: OTHER_AREA };
 const userAreas = () => Object.keys(AREAS).filter(a => a !== "other");
 const KINDS = {
-  progress: { label: "Progress", icon: "trending-up", color: "#2dd4bf" },
-  milestone: { label: "Milestone", icon: "flag", color: "#fbbf24" },
-  blocker: { label: "Blocker", icon: "octagon-alert", color: "#f87171" },
-  decision: { label: "Decision", icon: "git-branch", color: "#a78bfa" },
-  note: { label: "Note", icon: "sticky-note", color: "#94a3b8" },
-  meeting: { label: "Meeting", icon: "users", color: "#38bdf8" },
-  done: { label: "Tasks done", icon: "check-check", color: "#4ade80" },
+  progress: { label: "Progress", icon: "trending-up", color: "var(--text-muted)" },
+  milestone: { label: "Milestone", icon: "flag", color: "var(--hp-green)" },
+  blocker: { label: "Blocker", icon: "octagon-alert", color: "var(--hp-red-mark)" },
+  decision: { label: "Decision", icon: "git-branch", color: "var(--hp-violet)" },
+  note: { label: "Note", icon: "sticky-note", color: "var(--text-muted)" },
+  meeting: { label: "Meeting", icon: "users", color: "var(--text-muted)" },
+  done: { label: "Tasks done", icon: "check-check", color: "var(--hp-green)" },
 };
 const STATUSES = {
   active: { label: "Active", rank: 0 },
@@ -151,6 +151,31 @@ function btn(parent, label, iconName, cls, onClick) {
   if (label) el(b, "span", null, label);
   b.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); onClick(e); });
   return b;
+}
+
+// Make a clickable element that isn't a <button> work from the keyboard. Enter and Space replay a
+// click placed under the element, so menus open where they belong.
+function keyboard(e, role = "button") {
+  e.tabIndex = 0;
+  e.setAttribute("role", role);
+  e.addEventListener("keydown", ev => {
+    if (ev.target !== e || (ev.key !== "Enter" && ev.key !== " ")) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const box = e.getBoundingClientRect();
+    e.dispatchEvent(new MouseEvent("click", {
+      bubbles: true, cancelable: true, view: e.ownerDocument.defaultView,
+      clientX: box.left, clientY: box.bottom, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey,
+    }));
+  });
+  return e;
+}
+
+// "is-urgent", "is-watch" or "": how loudly a project should ask for attention.
+function urgency(p) {
+  if (CLOSED.has(p.status)) return "";
+  if (p.health === "blocked" || p.overdue) return "is-urgent";
+  return p.health === "at-risk" || p.dueSoon ? "is-watch" : "";
 }
 
 function linkTarget(v) {
@@ -410,23 +435,39 @@ const inFolder = (file, folder) => !!folder && file.path.startsWith(folder + "/"
 
 const DATED = /^(\d{4}-\d{2}-\d{2})\b/;
 
-function projectScope(app, p) {
+function projectScope(app, p, projects) {
   const all = app.vault.getMarkdownFiles();
-  // Everything in the project folder except update notes and the hub itself.
-  const inside = all.filter(f => f !== p.file && inFolder(f, p.folder) && !f.path.includes(`/${UPDATES_DIR}/`));
-  // Meetings: dated notes attributed to the project (wherever they live) plus dated notes in its folder.
+  // Exclude child-project folders: tabs show only this project's own content.
+  const childFolders = projects.filter(c => c !== p && c.parent.toLowerCase() === p.name.toLowerCase()).map(c => c.folder).filter(Boolean);
+  // Shared folders (e.g. a common Meetings folder) can contain files for several projects.
+  // Their frontmatter project link is authoritative; folder ancestry alone is not enough.
+  const belongsToThisProject = f => {
+    if (childFolders.some(folder => f.path === folder || inFolder(f, folder))) return false;
+    const fm = (app.metadataCache.getFileCache(f) || {}).frontmatter || {};
+    if (!fm.project) return true;
+    const target = linkTarget(fm.project).split("/").pop().toLowerCase();
+    const dest = app.metadataCache.getFirstLinkpathDest(linkTarget(fm.project), f.path);
+    const owner = projects.find(c => dest && c.file.path === dest.path)
+      || projects.find(c => c.name.toLowerCase() === target || c.file.basename.toLowerCase() === target);
+    return owner ? owner === p : target === p.name.toLowerCase();
+  };
+  // Everything in this project folder except update notes, the hub itself, and sub-projects.
+  const inside = all.filter(f => f !== p.file && inFolder(f, p.folder) && belongsToThisProject(f) && !f.path.includes(`/${UPDATES_DIR}/`));
+  // Use entries directly attributed to this project, not activity inherited from sub-projects.
+  const ownEntries = p.entries.filter(e => e.primary && e.primary.includes(p));
+  // Meetings: dated notes attributed directly to the project plus dated notes in its own folder.
   const meetings = new Map();
-  for (const e of p.entries) {
+  for (const e of ownEntries) {
     if (e.kind === "meeting" || e.kind === "note") meetings.set(e.file.path, { file: e.file, date: e.date, entry: e });
   }
   for (const f of inside) {
     const m = f.basename.match(DATED);
     if (m && !meetings.has(f.path)) meetings.set(f.path, { file: f, date: moment(m[1], "YYYY-MM-DD"), entry: null });
   }
-  // Notes: the rest of the folder, i.e. reference material.
+  // Notes: the rest of this project's folder, excluding child-project folders.
   const notes = inside.filter(f => !meetings.has(f.path));
-  // Tasks: the hub, the project folder, and every update or meeting attributed to the project.
-  const taskFiles = [...new Set([p.file, ...all.filter(f => inFolder(f, p.folder)), ...p.entries.map(e => e.file)])];
+  // Tasks: this hub, its own folder contents, and entries directly attributed to it.
+  const taskFiles = [...new Set([p.file, ...all.filter(f => inFolder(f, p.folder) && belongsToThisProject(f)), ...ownEntries.map(e => e.file)])];
   return { notes, taskFiles, meetings: [...meetings.values()].sort((a, b) => b.date.valueOf() - a.date.valueOf()) };
 }
 
@@ -441,6 +482,13 @@ function countTasks(app, files) {
   }
   return { open, done };
 }
+
+const daysLeft = t => t.due.diff(moment().startOf("day"), "days");
+const TASK_FILTERS = {
+  late: { label: "late tasks", test: t => t.open && t.due && daysLeft(t) < 0 },
+  soon: { label: "tasks due soon", test: t => t.open && t.due && daysLeft(t) >= 0 && daysLeft(t) <= DUE_SOON_DAYS },
+  done: { label: "tasks done", test: t => !t.open },
+};
 
 function cleanTask(t) {
   return t
@@ -621,9 +669,8 @@ async function createProject(app, { name, area, due, next, parent }) {
   if (parent) fm.push(`parent: "[[${parent.name}]]"`);
   fm.push("tags:", "  - project", "---");
   const body = [
-    "", `# ${name}`, "", "```project-panel", "```", "", "## Outcome", "", "> [!goal] Definition of done",
-    "> Describe the concrete result that will make this project complete.", "",
-    "## Notes", "", "", "## Decisions", "", "",
+    "", "```project-panel", "```", "", "## Outcome", "", "* ", "",
+    "## Key info", "", "* ", "",
   ];
   return app.vault.create(`${folder}/${name}.md`, fm.concat(body).join("\n"));
 }
@@ -1082,6 +1129,10 @@ class PanelView extends MarkdownRenderChild {
     this.sourcePath = sourcePath;
     this.feedLimit = parseInt(opts.feed, 10) || (mode === "home" ? 25 : 10);
     this.expanded = new Set();
+    this.noteFoldersExpanded = new Set();
+    // Project page filters set by the tiles. Not saved, so a project always opens unfiltered.
+    this.taskFilter = null; // a key of TASK_FILTERS
+    this.feedKind = null; // a key of KINDS
   }
 
   onload() {
@@ -1094,6 +1145,10 @@ class PanelView extends MarkdownRenderChild {
   render() {
     if (this.inner) this.removeChild(this.inner);
     this.inner = this.addChild(new Component());
+    // Rendering rebuilds everything, so keyboard users get their focus back at the same position.
+    const FOCUSABLE = "[tabindex], button, input";
+    const focused = this.containerEl.querySelector(":focus-visible");
+    const at = focused ? [...this.containerEl.querySelectorAll(FOCUSABLE)].indexOf(focused) : -1;
     this.containerEl.replaceChildren();
     const data = this.data = collect(this.app);
     try {
@@ -1106,6 +1161,7 @@ class PanelView extends MarkdownRenderChild {
       console.error(err);
       el(this.containerEl, "div", "hp-error", `Home Project Manager error: ${err.message}`);
     }
+    if (at >= 0) this.containerEl.querySelectorAll(FOCUSABLE)[at]?.focus({ preventScroll: true });
   }
 
   get st() { return this.plugin.settings; }
@@ -1120,6 +1176,7 @@ class PanelView extends MarkdownRenderChild {
 
   renderHome(data) {
     const root = el(this.containerEl, "div", "hp-root");
+    // Global counters include child projects; only dashboard cards exclude them.
     const open = data.projects.filter(p => !p.program && !CLOSED.has(p.status));
     const weekAgo = moment().subtract(7, "days");
 
@@ -1138,32 +1195,35 @@ class PanelView extends MarkdownRenderChild {
 
     // Stats
     const stats = el(root, "div", "hp-stats");
-    const stat = (key, n, label, ic, color) => {
-      const c = el(stats, "div", "hp-stat" + (this.st.focus === key ? " is-active" : "") + (key ? " is-clickable" : ""));
+    const stat = (key, n, label, ic, color, onClick) => {
+      const click = onClick || (key && (() => this.update({ focus: this.st.focus === key ? null : key })));
+      const c = el(stats, "div", "hp-stat" + (this.st.focus === key ? " is-active" : "") + (click ? " is-clickable" : "") + (n ? "" : " is-zero"));
       c.setCssProps({ "--hp-accent": color });
       const top = el(c, "div", "hp-stat-top");
       icon(top, ic);
       el(top, "span", "hp-stat-n", String(n));
       el(c, "div", "hp-stat-label", label);
-      if (key) c.addEventListener("click", () => this.update({ focus: this.st.focus === key ? null : key }));
+      if (click) keyboard(c).addEventListener("click", click);
     };
-    stat(null, open.filter(p => p.status === "active").length, "Active projects", "rocket", "var(--interactive-accent)");
-    stat(null, data.entries.filter(e => e.date.isAfter(weekAgo)).length, "Activity this week", "activity", "#2dd4bf");
-    stat("blocked", open.filter(p => p.health === "blocked").length, "Blocked", "octagon-alert", "#f87171");
-    stat("stale", open.filter(p => p.stale).length, `Quiet ${STALE_DAYS}+ days`, "hourglass", "#fbbf24");
-    stat("due", open.filter(p => p.overdue || p.dueSoon).length, "Due soon / overdue", "calendar-clock", "#f472b6");
-    stat("review", open.filter(p => p.status === "needs-review").length, "Needs review", "list-checks", "#38bdf8");
+    stat(null, open.filter(p => p.status === "active").length, "Active projects", "rocket", "var(--interactive-accent)",
+      // Back to every project: drop the statistic filter and the area filter.
+      () => this.update({ focus: null, area: "all" }));
+    stat("", data.entries.filter(e => e.date.isAfter(weekAgo)).length, "Activity this week", "activity", "var(--text-muted)");
+    stat("blocked", open.filter(p => p.health === "blocked").length, "Blocked", "octagon-alert", "var(--hp-red-mark)");
+    stat("stale", open.filter(p => p.stale).length, `Quiet ${STALE_DAYS}+ days`, "hourglass", "var(--hp-yellow-mark)");
+    stat("due", open.filter(p => p.overdue || p.dueSoon).length, "Due soon / overdue", "calendar-clock", "var(--hp-yellow-mark)");
+    stat("review", open.filter(p => p.status === "needs-review").length, "Needs review", "list-checks", "var(--hp-violet)");
 
     const main = el(root, "div", "hp-main");
     this.renderProjects(el(main, "section", "hp-col hp-col-projects"), data);
-    this.renderFeed(el(main, "section", "hp-col hp-col-feed"), data.entries);
+    this.renderFeed(el(main, "section", "hp-col hp-col-feed"), data.entries, true);
   }
 
   renderProjects(sec, data) {
     const head = el(sec, "div", "hp-section-head");
     el(head, "h3", "hp-section-title", "Projects");
     const seg = el(head, "div", "hp-seg");
-    const areas = ["all", ...Object.keys(AREAS).filter(a => data.projects.some(p => !p.program && p.area === a))];
+    const areas = ["all", ...Object.keys(AREAS).filter(a => data.projects.some(p => !p.program && !p.parent && p.area === a))];
     if (!areas.includes(this.st.area)) this.st.area = "all";
     for (const a of areas) {
       const b = el(seg, "button", "hp-seg-btn" + (this.st.area === a ? " is-active" : ""), a === "all" ? "All" : AREAS[a].label);
@@ -1196,7 +1256,8 @@ class PanelView extends MarkdownRenderChild {
       due: p => p.overdue || p.dueSoon,
       review: p => p.status === "needs-review",
     }[this.st.focus];
-    const list = this.ordered(data.projects).filter(p => !p.program
+    // Normal dashboard shows top-level projects only; statistic filters may reveal matching sub-projects.
+    const list = this.ordered(data.projects).filter(p => !p.program && (!p.parent || !!focus)
       && (this.st.showClosed || !CLOSED.has(p.status))
       && (this.st.area === "all" || p.area === this.st.area)
       && (!focus || focus(p)));
@@ -1214,7 +1275,8 @@ class PanelView extends MarkdownRenderChild {
 
   renderCard(grid, p, sortable = false) {
     const area = AREAS[p.area];
-    const card = el(grid, "div", `hp-card is-${p.health} status-${p.status}`);
+    // The bar on the left shows urgency; the area only colors its icon and the sparkline.
+    const card = el(grid, "div", `hp-card is-${p.health} status-${p.status} ${urgency(p)}`);
     card.setCssProps({ "--hp-accent": area.color });
     card.addEventListener("click", e => openFile(this.app, p.file, e));
     if (sortable) this.makeSortable(card, p);
@@ -1223,7 +1285,7 @@ class PanelView extends MarkdownRenderChild {
     const badge = el(top, "span", "hp-area-icon");
     setIcon(badge, area.icon);
     badge.setAttribute("aria-label", area.label);
-    el(top, "span", "hp-card-title", p.name);
+    keyboard(el(top, "span", "hp-card-title", p.name), "link");
     if (sortable) icon(top, "grip-vertical", "hp-grip").setAttribute("aria-label", "Drag to reorder");
     this.statusPill(top, p);
 
@@ -1237,31 +1299,12 @@ class PanelView extends MarkdownRenderChild {
 
     if (!CLOSED.has(p.status)) this.nextAction(card, p);
 
-    const last = el(card, "div", "hp-last");
-    if (p.last) {
-      const e = p.last;
-      const line = el(last, "div", "hp-last-meta");
-      this.authorBadge(line, e.author);
-      const k = el(line, "span", "hp-kind-mini");
-      k.setCssProps({ "--hp-kind": KINDS[e.kind].color });
-      icon(k, KINDS[e.kind].icon);
-      el(line, "span", "hp-time", relTime(e));
-      const text = el(last, "div", "hp-last-text", "…");
-      entryText(this.app, e).then(s => {
-        text.textContent = s.preview ? `${s.headline}: ${s.preview}` : s.headline;
-      });
-      last.addEventListener("click", ev => { ev.stopPropagation(); openFile(this.app, e.file, ev); });
-    } else {
-      el(last, "div", "hp-last-text is-empty", "No updates yet");
-    }
-
     const foot = el(card, "div", "hp-card-foot");
     this.sparkline(foot, p.entries);
     const fa = el(foot, "div", "hp-card-actions");
     btn(fa, null, "message-square-plus", "hp-btn-icon", () => new UpdateModal(this.plugin, p).open())
       .setAttribute("aria-label", "Log: quick update or session note");
     this.archiveButton(fa, p, true);
-    btn(fa, null, "external-link", "hp-btn-icon", e => openFile(this.app, p.file, e)).setAttribute("aria-label", "Open project");
   }
 
   // ----- custom order -----
@@ -1277,7 +1320,7 @@ class PanelView extends MarkdownRenderChild {
 
   // Move `name` before/after `target` (null target = very top/bottom), then switch to custom order.
   moveProject(name, target, after) {
-    const names = this.ordered(this.data.projects.filter(p => !p.program)).map(p => p.name);
+    const names = this.ordered(this.data.projects.filter(p => !p.program && !p.parent)).map(p => p.name);
     const from = names.indexOf(name);
     if (from < 0) return;
     names.splice(from, 1);
@@ -1350,9 +1393,11 @@ class PanelView extends MarkdownRenderChild {
   // ----- shared project controls (cards and project pages) -----
 
   statusPill(parent, p) {
-    const status = el(parent, "span", `hp-pill hp-status status-${p.status}`, STATUSES[p.status].label);
+    const status = el(parent, "span", `hp-pill hp-status status-${p.status}`);
+    el(status, "span", null, STATUSES[p.status].label);
+    icon(status, "chevron-down", "hp-caret");
     status.setAttribute("aria-label", "Change status");
-    status.addEventListener("click", e => {
+    keyboard(status).addEventListener("click", e => {
       e.stopPropagation();
       const menu = new Menu();
       for (const [k, v] of Object.entries(STATUSES)) {
@@ -1367,8 +1412,9 @@ class PanelView extends MarkdownRenderChild {
     const health = el(parent, "span", `hp-chip hp-health is-${p.health}`);
     icon(health, HEALTH[p.health].icon);
     el(health, "span", null, HEALTH[p.health].label + (p.healthSet ? "" : " ·auto"));
+    icon(health, "chevron-down", "hp-caret");
     health.setAttribute("aria-label", p.healthSet ? "Health (set manually)" : "Health (derived from updates and dates). Click to set.");
-    health.addEventListener("click", e => {
+    keyboard(health).addEventListener("click", e => {
       e.stopPropagation();
       const menu = new Menu();
       for (const [k, v] of Object.entries(HEALTH)) {
@@ -1395,7 +1441,7 @@ class PanelView extends MarkdownRenderChild {
     icon(due, "calendar");
     el(due, "span", null, txt);
     due.setAttribute("aria-label", "Change due date");
-    due.addEventListener("click", e => {
+    keyboard(due).addEventListener("click", e => {
       e.stopPropagation();
       new TextModal(this.app, `Due date · ${p.name}`, p.due ? p.due.format("YYYY-MM-DD") : "",
         v => setFields(this.app, p.file, { due: v }), "date").open();
@@ -1438,7 +1484,7 @@ class PanelView extends MarkdownRenderChild {
     const par = el(parent, "span", "hp-chip hp-parent");
     icon(par, "folder-tree");
     el(par, "span", null, p.parent);
-    par.addEventListener("click", e => {
+    keyboard(par).addEventListener("click", e => {
       e.stopPropagation();
       this.app.workspace.openLinkText(p.parent, p.file.path, !!(e.metaKey || e.ctrlKey));
     });
@@ -1450,7 +1496,7 @@ class PanelView extends MarkdownRenderChild {
     icon(next, "arrow-right-circle");
     el(next, "span", null, p.next || "Set next action");
     next.setAttribute("aria-label", "Edit next action");
-    next.addEventListener("click", e => {
+    keyboard(next).addEventListener("click", e => {
       e.stopPropagation();
       new TextModal(this.app, `Next action · ${p.name}`, p.next, v => setFields(this.app, p.file, { next_action: v })).open();
     });
@@ -1483,7 +1529,7 @@ class PanelView extends MarkdownRenderChild {
 
   // ----- feed -----
 
-  renderFeed(sec, entries) {
+  renderFeed(sec, entries, isHome = false) {
     const head = el(sec, "div", "hp-section-head");
     el(head, "h3", "hp-section-title", "Activity");
     const authors = ["all", ...new Set(entries.map(e => e.author))];
@@ -1495,26 +1541,56 @@ class PanelView extends MarkdownRenderChild {
         b.addEventListener("click", () => this.update({ feedAuthor: a }));
       }
     }
-    const list = this.st.feedAuthor === "all" ? entries : entries.filter(e => e.author === this.st.feedAuthor);
-    this.renderTimeline(el(sec, "div", "hp-feed"), list, true);
+    if (this.feedKind) this.filterBar(sec, KINDS[this.feedKind].label.toLowerCase(), () => { this.feedKind = null; this.render(); });
+    const list = entries.filter(e => (this.st.feedAuthor === "all" || e.author === this.st.feedAuthor)
+      && (!this.feedKind || e.kind === this.feedKind));
+    this.renderTimeline(el(sec, "div", "hp-feed"), list, isHome);
   }
 
-  renderTimeline(container, entries, showProject) {
+  // Within each day, gather entries by project. Groups follow their most recent entry,
+  // and entries keep their order inside a group.
+  groupByProject(entries) {
+    const days = new Map();
+    for (const e of entries) {
+      const day = e.date.format("YYYY-MM-DD");
+      if (!days.has(day)) days.set(day, new Map());
+      const groups = days.get(day);
+      const key = this.projectKey(e);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
+    }
+    return [...days.values()].flatMap(groups => [...groups.values()].flat());
+  }
+
+  projectKey(e) {
+    return e.primary.map(p => p.file.path).join("|");
+  }
+
+  // The home feed covers every project, so it groups by project and names it on each entry.
+  renderTimeline(container, entries, isHome = false) {
     if (!entries.length) {
-      el(container, "div", "hp-empty", "No updates yet. Use “Log”, or have an agent log one with the helper script.");
+      el(container, "div", "hp-empty", this.feedKind ? "Nothing here." : "No updates yet. Use “Log”, or have an agent log one with the helper script.");
       return;
     }
     let lastDay = null;
+    let lastProject = null;
+    let dayEl = null;
     let group = null;
-    for (const e of entries.slice(0, this.feedLimit)) {
+    const shown = entries.slice(0, this.feedLimit);
+    for (const e of isHome ? this.groupByProject(shown) : shown) {
       const day = e.date.format("YYYY-MM-DD");
       if (day !== lastDay) {
         lastDay = day;
-        const g = el(container, "div", "hp-day");
-        el(g, "div", "hp-day-label", dayLabel(e.date));
-        group = el(g, "div", "hp-day-items");
+        lastProject = null;
+        dayEl = el(container, "div", "hp-day");
+        el(dayEl, "div", "hp-day-label", dayLabel(e.date));
+        if (!isHome) group = el(dayEl, "div", "hp-day-items");
       }
-      this.renderEntry(group, e, showProject);
+      if (isHome && this.projectKey(e) !== lastProject) {
+        lastProject = this.projectKey(e);
+        group = el(dayEl, "div", "hp-day-items hp-project-group");
+      }
+      this.renderEntry(group, e, isHome);
     }
     if (entries.length > this.feedLimit) {
       btn(container, `Show more (${entries.length - this.feedLimit})`, "chevrons-down", "hp-btn-ghost hp-more", () => {
@@ -1535,15 +1611,14 @@ class PanelView extends MarkdownRenderChild {
 
     const body = el(item, "div", "hp-entry-body");
     const meta = el(body, "div", "hp-entry-meta");
-    this.authorBadge(meta, e.author);
     if (showProject) {
       for (const p of e.primary) {
         const chip = el(meta, "span", "hp-proj-chip", p.name);
         chip.setCssProps({ "--hp-accent": AREAS[p.area].color });
-        chip.addEventListener("click", ev => { ev.stopPropagation(); openFile(this.app, p.file, ev); });
+        keyboard(chip, "link").addEventListener("click", ev => { ev.stopPropagation(); openFile(this.app, p.file, ev); });
       }
     }
-    el(meta, "span", "hp-kind-label", kind.label);
+    this.authorBadge(meta, e.author);
     el(meta, "span", "hp-time", e.hasTime ? e.date.format("HH:mm") : "");
 
     const headline = el(body, "div", "hp-entry-headline", "…");
@@ -1588,7 +1663,7 @@ class PanelView extends MarkdownRenderChild {
     }
     const area = AREAS[p.area];
     root.setCssProps({ "--hp-accent": area.color });
-    const scope = projectScope(this.app, p);
+    const scope = projectScope(this.app, p, data.projects);
     const tasks = countTasks(this.app, scope.taskFiles);
     const children = data.projects.filter(c => c.parent.toLowerCase() === p.name.toLowerCase());
 
@@ -1598,8 +1673,12 @@ class PanelView extends MarkdownRenderChild {
     const eyebrow = el(top, "div", "hp-eyebrow");
     const badge = el(eyebrow, "span", "hp-area-icon");
     setIcon(badge, area.icon);
-    el(eyebrow, "span", "hp-eyebrow-label", `${area.label} ${p.program ? "program" : "project"}`);
-    if (p.created) el(eyebrow, "span", "hp-eyebrow-sub", `since ${p.created.format("MMM YYYY")}`);
+    badge.setAttribute("aria-label", `${area.label} ${p.program ? "program" : "project"}`);
+    const heading = el(eyebrow, "div", "hp-page-heading");
+    const title = el(heading, "span", "hp-page-title", p.name);
+    title.setAttribute("role", "heading");
+    title.setAttribute("aria-level", "1");
+    if (p.created) el(heading, "span", "hp-eyebrow-sub", `since ${p.created.format("MMM YYYY")}`);
     const actions = el(top, "div", "hp-hero-actions");
     btn(actions, "Home", "layout-dashboard", null, () => this.plugin.openHome());
     btn(actions, "New note", "file-plus", null, () => this.newNote(p));
@@ -1630,41 +1709,53 @@ class PanelView extends MarkdownRenderChild {
 
     // Stats
     const stats = el(root, "div", "hp-stats hp-page-stats");
-    const stat = (value, label, ic, color, tab) => {
-      const c = el(stats, "div", "hp-stat" + (tab ? " is-clickable" : "") + (tab && this.tab() === tab ? " is-active" : ""));
+    // What needs attention, then what to look back on. The tabs below already count meetings, tasks and notes.
+    const stat = (label, ic, color, active, onClick) => {
+      const c = el(stats, "div", "hp-stat" + (onClick ? " is-clickable" : "") + (active ? " is-active" : ""));
       c.setCssProps({ "--hp-accent": color });
       const t = el(c, "div", "hp-stat-top");
       icon(t, ic);
-      el(t, "span", "hp-stat-n" + (typeof value === "string" ? " is-text" : ""), String(value));
+      const value = el(t, "span", "hp-stat-n");
       el(c, "div", "hp-stat-label", label);
-      if (tab) c.addEventListener("click", () => this.update({ projectTab: tab }));
-      return c;
+      if (onClick) keyboard(c).addEventListener("click", onClick);
+      return n => {
+        value.textContent = String(n);
+        value.classList.toggle("is-text", typeof n === "string");
+        c.classList.toggle("is-zero", n === 0);
+      };
     };
+    const taskStat = (key, label, ic, color) => {
+      const active = this.tab() === "tasks" && this.taskFilter === key;
+      return stat(label, ic, color, active, () => {
+        this.taskFilter = active ? null : key;
+        this.update({ projectTab: "tasks" });
+      });
+    };
+    const setLate = taskStat("late", "Late tasks", "alarm-clock", "var(--hp-red-mark)");
+    const setSoon = taskStat("soon", `Due within ${DUE_SOON_DAYS} days`, "calendar-clock", "var(--hp-yellow-mark)");
+    const setDone = taskStat("done", "Tasks done", "check-check", "var(--hp-green)");
+    loadTasks(this.app, scope.taskFiles).then(all => {
+      setLate(all.filter(TASK_FILTERS.late.test).length);
+      setSoon(all.filter(TASK_FILTERS.soon.test).length);
+      setDone(all.filter(TASK_FILTERS.done.test).length);
+    });
+    stat("Decisions", KINDS.decision.icon, KINDS.decision.color, this.feedKind === "decision", () => {
+      this.feedKind = this.feedKind === "decision" ? null : "decision";
+      this.render();
+    })(p.entries.filter(e => e.kind === "decision").length);
     const updates = p.entries.filter(e => e.isUpdate).length;
-    stat(updates, "Updates", "activity", "#2dd4bf", "activity");
-    stat(p.last ? relTime(p.last) : "never", "Last activity", "clock", p.stale ? "#fbbf24" : "var(--interactive-accent)");
-    stat(tasks.open, tasks.done ? `Open tasks · ${tasks.done} done` : "Open tasks", "list-checks", "#f472b6", "tasks");
-    stat(scope.meetings.length, "Meetings", "users", "#38bdf8", "meetings");
-    stat(scope.notes.length, "Notes", "files", "#94a3b8", "notes");
-    const authors = [...new Set(p.entries.map(e => e.author))];
-    const who = stat(authors.length, "Contributors", "users", "#a78bfa");
-    const badges = el(who, "div", "hp-who");
-    authors.slice(0, 4).forEach(a => this.authorBadge(badges, a));
+    stat(`Last activity · ${updates} update${updates === 1 ? "" : "s"}`, "clock",
+      p.stale ? "var(--hp-yellow-mark)" : "var(--text-muted)")(p.last ? relTime(p.last) : "never");
 
-    // Sub-projects
-    if (children.length) {
-      const sec = el(root, "section", "hp-page-section");
-      const head = el(sec, "div", "hp-section-head");
-      el(head, "h3", "hp-section-title", "Sub-projects");
-      btn(head, "Add", "plus", "hp-btn-ghost", () => new ProjectModal(this.plugin, p).open());
-      const grid = el(sec, "div", "hp-grid");
-      this.ordered(children).forEach(c => this.renderCard(grid, c));
-    }
+    // Sub-projects: one line of links by default; the cards open on demand.
+    if (children.length) this.renderSubProjects(root, p, this.ordered(children));
 
-    // Tabs
-    const tabsEl = el(root, "div", "hp-tabs");
+    // Project content on the left; Activity stays visible in a dedicated right column.
+    const columns = el(root, "div", "hp-project-columns");
+    const main = el(columns, "div", "hp-project-main");
+    const tabsEl = el(main, "div", "hp-tabs");
     const tabs = [
-      ["activity", "Activity", "activity", p.entries.length], ["meetings", "Meetings", "users", scope.meetings.length],
+      ["meetings", "Meetings", "users", scope.meetings.length],
       ["tasks", "Tasks", "list-checks", tasks.open], ["notes", "Notes", "files", scope.notes.length],
     ];
     for (const [k, label, ic, n] of tabs) {
@@ -1672,16 +1763,54 @@ class PanelView extends MarkdownRenderChild {
       icon(t, ic);
       el(t, "span", null, label);
       el(t, "span", "hp-tab-count", String(n));
-      t.addEventListener("click", () => this.update({ projectTab: k }));
+      t.addEventListener("click", () => {
+        this.taskFilter = null;
+        this.update({ projectTab: k });
+      });
     }
-    const body = el(root, "div", "hp-tab-body");
+    const body = el(main, "div", "hp-tab-body");
     if (this.tab() === "tasks") this.renderTasks(body, scope.taskFiles, p);
-    else if (this.tab() === "notes") this.renderNotes(body, scope.notes, p);
-    else if (this.tab() === "meetings") this.renderMeetings(body, scope.meetings, p);
-    else this.renderTimeline(el(body, "div", "hp-feed"), p.entries, p.program || children.length > 0);
+    else if (this.tab() === "notes") this.renderNotes(body, scope.notes, p, data.projects);
+    else this.renderMeetings(body, scope.meetings, p);
+
+    const activity = el(columns, "aside", "hp-project-activity");
+    this.renderFeed(activity, p.entries);
   }
 
-  tab() { return this.st.projectTab || "activity"; }
+  tab() { return ["meetings", "tasks", "notes"].includes(this.st.projectTab) ? this.st.projectTab : "meetings"; }
+
+  renderSubProjects(root, p, children) {
+    const sec = el(root, "section", "hp-subprojects");
+    const line = el(sec, "div", "hp-subprojects-line");
+    const key = `subprojects:${p.file.path}`;
+    const open = this.expanded.has(key);
+    const flip = () => {
+      if (open) this.expanded.delete(key);
+      else this.expanded.add(key);
+      this.render();
+    };
+    const toggle = btn(line, "Sub-projects", open ? "chevron-down" : "chevron-right", "hp-btn-ghost hp-subprojects-toggle", flip);
+    el(toggle, "span", "hp-tab-count", String(children.length));
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-label", open ? "Hide the cards" : "Show the cards");
+    if (!open) {
+      for (const c of children.filter(x => !CLOSED.has(x.status))) {
+        const link = el(line, "button", `hp-btn hp-subproject ${urgency(c)}`);
+        el(link, "span", null, c.name);
+        link.setAttribute("aria-label", [STATUSES[c.status].label, HEALTH[c.health].label,
+          c.due && `due ${c.due.format("MMM D")}`].filter(Boolean).join(" · "));
+        link.addEventListener("click", e => openFile(this.app, c.file, e));
+      }
+      const closed = children.filter(x => CLOSED.has(x.status)).length;
+      if (closed) btn(line, `+${closed} done`, null, "hp-btn-ghost", flip);
+    }
+    btn(line, null, "plus", "hp-btn-ghost hp-subprojects-add", () => new ProjectModal(this.plugin, p).open())
+      .setAttribute("aria-label", "Add a sub-project");
+    if (open) {
+      const grid = el(sec, "div", "hp-grid");
+      children.forEach(c => this.renderCard(grid, c));
+    }
+  }
 
   newNote(p) {
     new TextModal(this.app, `New note in ${p.name}`, "", async name => {
@@ -1695,7 +1824,15 @@ class PanelView extends MarkdownRenderChild {
     }, "text", false).open();
   }
 
+  filterBar(parent, label, onClear) {
+    const bar = el(parent, "div", "hp-focus-bar");
+    el(bar, "span", null, `Filtered: ${label}`);
+    btn(bar, "Clear", "x", "hp-btn-ghost", onClear);
+  }
+
   renderTasks(body, files, p) {
+    const filter = TASK_FILTERS[this.taskFilter];
+    if (filter) this.filterBar(body, filter.label, () => { this.taskFilter = null; this.render(); });
     const list = el(body, "div", "hp-tasks");
     el(list, "div", "hp-empty", "Loading tasks…");
     loadTasks(this.app, files).then(tasks => {
@@ -1704,6 +1841,12 @@ class PanelView extends MarkdownRenderChild {
         (a.due ? a.due.valueOf() : Infinity) - (b.due ? b.due.valueOf() : Infinity) || b.file.stat.mtime - a.file.stat.mtime);
       const done = tasks.filter(t => !t.open).sort((a, b) =>
         (b.doneOn ? b.doneOn.valueOf() : 0) - (a.doneOn ? a.doneOn.valueOf() : 0) || b.file.stat.mtime - a.file.stat.mtime);
+      if (filter) {
+        const found = [...open, ...done].filter(filter.test);
+        if (!found.length) el(list, "div", "hp-empty", "Nothing here. 🎉");
+        found.slice(0, 50).forEach(t => this.renderTask(list, t, p));
+        return;
+      }
       if (!open.length) {
         el(list, "div", "hp-empty", done.length ? "All tasks done. 🎉" : "No tasks yet. Any - [ ] item in this project's notes, updates or meetings shows up here.");
       }
@@ -1730,7 +1873,7 @@ class PanelView extends MarkdownRenderChild {
     const meta = el(main, "div", "hp-task-meta");
     if (t.due) {
       const days = t.due.diff(moment().startOf("day"), "days");
-      const d = el(meta, "span", "hp-chip hp-due" + (t.open && days < 0 ? " is-overdue" : t.open && days <= 3 ? " is-soon" : ""));
+      const d = el(meta, "span", "hp-chip hp-due" + (t.open && days < 0 ? " is-overdue" : t.open && days <= DUE_SOON_DAYS ? " is-soon" : ""));
       icon(d, "calendar");
       el(d, "span", null, t.open && days < 0 ? `Overdue ${-days}d` : days === 0 ? "Today" : t.due.format("MMM D"));
     }
@@ -1808,33 +1951,84 @@ class PanelView extends MarkdownRenderChild {
     }
   }
 
-  renderNotes(body, notes, p) {
+  renderNotes(body, notes, p, projects = []) {
     const bar = el(body, "div", "hp-notes-bar");
-    el(bar, "span", "hp-faint", `${notes.length} note${notes.length === 1 ? "" : "s"} in ${p.folder}`);
+    el(bar, "span", "hp-faint", `Project files · ${p.folder}`);
     btn(bar, "New note", "file-plus", "hp-btn-ghost", () => this.newNote(p));
-    const list = el(body, "div", "hp-notes");
-    if (!notes.length) el(list, "div", "hp-empty", "No notes yet.");
-    const limit = this.notesLimit || 20;
-    const sorted = [...notes].sort((a, b) => b.stat.mtime - a.stat.mtime);
-    for (const f of sorted.slice(0, limit)) {
-      const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
-      const isMeeting = lc(fm.type) === "meeting" || (!fm.type && MEETING_NAME.test(f.basename));
-      const row = el(list, "div", "hp-note");
-      const ic = el(row, "span", "hp-note-icon" + (isMeeting ? " is-meeting" : ""));
-      setIcon(ic, isMeeting ? "users" : lc(fm.type) === "project" ? "folder-kanban" : "file-text");
-      const main = el(row, "div", "hp-note-main");
-      el(main, "div", "hp-note-name", f.basename);
-      const rel = f.parent ? f.parent.path.slice(p.folder.length + 1) : "";
-      if (rel) el(main, "div", "hp-note-path", rel);
-      el(row, "span", "hp-time", moment(f.stat.mtime).fromNow());
-      row.addEventListener("click", e => openFile(this.app, f, e));
+    const list = el(body, "div", "hp-file-tree");
+    const root = this.app.vault.getAbstractFileByPath(p.folder);
+    if (!root || !root.children) {
+      el(list, "div", "hp-empty", "Project folder not found.");
+      return;
     }
-    if (sorted.length > limit) {
-      btn(list, `Show more (${sorted.length - limit})`, "chevrons-down", "hp-btn-ghost hp-more", () => {
-        this.notesLimit = limit + 20;
+    // Keep child projects and HPM-managed files/folders out of this explorer.
+    // They remain in the vault and continue to be used by HPM as usual.
+    const childFolders = projects.filter(c => c !== p && c.parent.toLowerCase() === p.name.toLowerCase())
+      .map(c => c.folder).filter(Boolean);
+    const hpmManagedPaths = new Set([
+      p.file?.path,
+      normalizePath(`${p.folder}/${MEETINGS_DIR}`),
+      normalizePath(`${p.folder}/${UPDATES_DIR}`)
+    ].filter(Boolean));
+    const isHiddenFromExplorer = child => hpmManagedPaths.has(child.path) ||
+      childFolders.some(path => child.path === path || child.path.startsWith(path + "/"));
+    const iconForFile = file => {
+      const ext = (file.extension || "").toLowerCase();
+      const icons = {
+        md: "file-text", pdf: "file-pdf", dxf: "drafting-compass", dwg: "drafting-compass",
+        png: "file-image", jpg: "file-image", jpeg: "file-image", webp: "file-image", gif: "file-image", svg: "file-image",
+        csv: "file-spreadsheet", xls: "file-spreadsheet", xlsx: "file-spreadsheet", ods: "file-spreadsheet",
+        doc: "file-text", docx: "file-text", odt: "file-text", txt: "file-text",
+        zip: "file-archive", rar: "file-archive", "7z": "file-archive", tar: "file-archive", gz: "file-archive",
+        mp4: "file-video", mov: "file-video", mp3: "file-audio", wav: "file-audio"
+      };
+      return icons[ext] || "file";
+    };
+    const foldersFirst = (a, b) => Boolean(b.children) - Boolean(a.children) ||
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    const drawFolder = (folder, depth = 0) => {
+      const children = [...folder.children].filter(child => !isHiddenFromExplorer(child));
+      if (!children.length) return;
+      const key = folder.path;
+      const opened = this.noteFoldersExpanded.has(key);
+      const row = el(list, "div", "hp-tree-folder");
+      row.style.paddingLeft = `${10 + depth * 18}px`;
+      const chevron = el(row, "span", "hp-tree-chevron");
+      setIcon(chevron, opened ? "chevron-down" : "chevron-right");
+      const ic = el(row, "span", "hp-tree-icon"); setIcon(ic, "folder");
+      el(row, "span", "hp-tree-name", folder.name);
+      el(row, "span", "hp-tree-count", String(children.length));
+      row.addEventListener("click", () => {
+        if (opened) this.noteFoldersExpanded.delete(key); else this.noteFoldersExpanded.add(key);
         this.render();
       });
+      if (!opened) return;
+      for (const child of children.sort(foldersFirst)) {
+        if (child.children) drawFolder(child, depth + 1);
+        else {
+          const fileRow = el(list, "div", "hp-tree-file");
+          fileRow.style.paddingLeft = `${32 + depth * 18}px`;
+          const fileIcon = el(fileRow, "span", "hp-tree-icon" + (child.extension === "md" ? " is-markdown" : ""));
+          setIcon(fileIcon, iconForFile(child));
+          el(fileRow, "span", "hp-tree-name", child.name);
+          el(fileRow, "span", "hp-tree-ext", child.extension ? child.extension.toUpperCase() : "FILE");
+          fileRow.addEventListener("click", e => openFile(this.app, child, e));
+        }
+      }
+    };
+    const rootChildren = [...root.children].filter(child => !isHiddenFromExplorer(child));
+    for (const child of rootChildren.sort(foldersFirst)) {
+      if (child.children) drawFolder(child, 0);
+      else {
+        const row = el(list, "div", "hp-tree-file hp-tree-root-file");
+        const ic = el(row, "span", "hp-tree-icon" + (child.extension === "md" ? " is-markdown" : ""));
+        setIcon(ic, iconForFile(child));
+        el(row, "span", "hp-tree-name", child.name);
+        el(row, "span", "hp-tree-ext", child.extension ? child.extension.toUpperCase() : "FILE");
+        row.addEventListener("click", e => openFile(this.app, child, e));
+      }
     }
+    if (!rootChildren.length) el(list, "div", "hp-empty", "No project files yet.");
   }
 
   // ----- session notes -----
@@ -1894,7 +2088,7 @@ class PanelView extends MarkdownRenderChild {
     if (!s) return;
     const { root, p, asOf } = s;
     const later = new Set(p.entries.filter(e => e.date.isAfter(asOf)).map(e => e.file.path));
-    const files = projectScope(this.app, p).taskFiles.filter(f => f.path !== this.sourcePath && !later.has(f.path));
+    const files = projectScope(this.app, p, data.projects).taskFiles.filter(f => f.path !== this.sourcePath && !later.has(f.path));
     const list = el(root, "div", "hp-tasks");
     loadTasks(this.app, files).then(tasks => {
       const open = tasks.filter(t => t.open).sort((a, b) =>
@@ -1938,7 +2132,7 @@ class PanelView extends MarkdownRenderChild {
       icon(next, "arrow-right-circle");
       el(next, "span", null, p.next);
     }
-    this.renderTimeline(el(root, "div", "hp-feed"), p.entries, p.program);
+    this.renderTimeline(el(root, "div", "hp-feed"), p.entries);
   }
 }
 
