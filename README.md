@@ -6,20 +6,23 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/TheronWang/home-project-manager/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/TheronWang/home-project-manager?style=flat-square&color=7c3aed"></a>
   <img alt="Obsidian 1.5.0+" src="https://img.shields.io/badge/Obsidian-1.5.0%2B-483699?style=flat-square&logo=obsidian&logoColor=white">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/TheronWang/home-project-manager?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
 </p>
 
+> [!NOTE]
+> This is a personalized version of [Home Project Manager](https://github.com/TheronWang/home-project-manager) by Theron, based on 0.1.2 and made with the help of Claude. It has a more compact interface, one meaning per color, and a clearer separation between projects and sub-projects. **[See every change and the reason for it](CHANGES.md).**
+
 <p align="center">
-  <img src="docs/tour.gif" alt="A tour of the plugin: the Home dashboard, filtering projects by area, a project page with its Activity, Meetings and Tasks tabs, the Log dialog, and a session note" width="900">
+  <img src="docs/home.png" alt="The Home dashboard: stat tiles, compact project cards and the activity feed grouped by project" width="900">
 </p>
-<p align="center"><sub>Every screenshot comes from the <a href="#try-the-sample-vault">sample vault</a>; all people and projects in it are fictional.</sub></p>
+<p align="center"><sub>All people and projects in the screenshots are fictional.</sub></p>
 
 ---
 
 ## Contents
 
+- [What is different](#what-is-different)
 - [Features](#features)
 - [Quick start](#quick-start)
 - [Try the sample vault](#try-the-sample-vault)
@@ -32,34 +35,36 @@
 - [FAQ](#faq)
 - [Contributing](#contributing)
 
+## What is different
+
+- **Home page:** shorter cards, without the latest update or the shortcut. Sub-projects stay hidden unless a filter such as "Blocked" is on.
+- **Activity feeds:** on the home page, entries are grouped by day, then by project. In a project, the feed is always visible in a column on the right.
+- **Project page:** the title is inside the panel, sub-projects fit on one line, and the tiles filter tasks and decisions.
+- **Notes tab:** a file explorer, with folders first and notes below.
+- **Colors:** solid backgrounds instead of gradients, and one meaning per color: blue to act, yellow to watch, red to deal with, green for healthy or finished, violet to review.
+- **Keyboard:** cards, tiles and labels work with Tab and Enter.
+
+The full comparison with the original is in [CHANGES.md](CHANGES.md).
+
 ## Features
 
 - 🏠 **Home dashboard:** every project as a card, with health, due dates and an 8-week activity sparkline. Projects that have gone quiet are flagged, and one feed shows what happened across your whole vault.
-- 📁 **Project pages:** each project gets **Activity**, **Meetings**, **Tasks** and **Notes** tabs, plus quick stats such as open tasks and last activity.
+- 📁 **Project pages:** each project gets **Meetings**, **Tasks** and **Notes** tabs, an **Activity** column, and tiles for late tasks, close due dates, finished tasks and decisions.
 - 🗓️ **Session notes that carry tasks forward:** a new meeting note lists, live, every task checked off since the last meeting and everything still open. You never retype last week's TODO list.
 - ✅ **Finished tasks count as activity:** checking off a task shows up in the feed and the charts, so real progress isn't hidden inside old notes.
 - 🤖 **Built for coding agents:** updates are small Markdown files in a documented format. Claude Code, Codex or any script can log progress with the included `log-update.sh`.
 - 📦 **Archive and restore:** close a project as done or stopped, and its folder moves to your archive. Links keep working.
 - 🔓 **No lock-in:** no database and no hidden state. Uninstall the plugin and every note is still plain, readable Markdown.
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/home.png" alt="The Home dashboard with stat tiles, project cards and the activity feed"></td>
-    <td width="50%"><img src="docs/project.png" alt="A project page with stats and the Activity tab"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Home dashboard:</b> every project, flags and one feed</sub></td>
-    <td align="center"><sub><b>Project page:</b> stats, activity and tabs</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/session.png" alt="A session note listing tasks done since the last meeting and tasks still open"></td>
-    <td width="50%"><img src="docs/log.png" alt="The Log dialog in Session note mode"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Session note:</b> live "Done since last time" and "Still open"</sub></td>
-    <td align="center"><sub><b>Log dialog:</b> quick update, session note or dated note</sub></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/project.png" alt="A project page: title in the panel, filter tiles, one line of sub-projects, tabs on the left and Activity on the right" width="900">
+</p>
+<p align="center"><sub><b>Project page:</b> tiles that filter, sub-projects on one line, tabs and activity side by side</sub></p>
+
+<p align="center">
+  <img src="docs/session.png" alt="A session note listing tasks done since the last meeting and tasks still open" width="900">
+</p>
+<p align="center"><sub><b>Session note:</b> live "Done since last time" and "Still open" (screenshot from the original version)</sub></p>
 
 ## Quick start
 
@@ -76,10 +81,10 @@ Already have projects? Add `type: project` to the frontmatter of each project's 
 
 ## Try the sample vault
 
-The [`sample/`](sample) folder is a small vault with seven fictional projects, a few months of updates from `me`, `claude` and `codex`, weekly meetings and an archived project. It's the quickest way to see what the plugin does before pointing it at your own notes.
+The [`sample/`](sample) folder is a small vault with fictional projects, a few months of updates from `me`, `claude` and `codex`, weekly meetings and an archived project. It's the quickest way to see what the plugin does before pointing it at your own notes.
 
 ```bash
-git clone https://github.com/TheronWang/home-project-manager.git
+git clone https://github.com/frederic-am/home-project-manager.git
 cd home-project-manager
 node scripts/build-sample.mjs   # refreshes the dates and installs the plugin into sample/
 ```
@@ -91,24 +96,22 @@ Then in Obsidian choose **Open another vault → Open folder as vault**, pick `s
 
 ## Installation
 
-### From Community plugins
-
-> [!NOTE]
-> The plugin is waiting to be added to the community list. Until then, use BRAT or install manually.
-
-Open **Settings → Community plugins → Browse**, search for **Home Project Manager**, then choose **Install** and **Enable**.
-
-### With BRAT (beta)
+### With BRAT
 
 1. Install and enable [BRAT](https://github.com/TfTHacker/obsidian42-brat).
-2. Run **BRAT: Add a beta plugin for testing** and enter `TheronWang/home-project-manager`.
+2. Run **BRAT: Add a beta plugin for testing** and enter `frederic-am/home-project-manager`.
 3. Enable **Home Project Manager** under **Community plugins**.
 
 ### Manually
 
-1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/TheronWang/home-project-manager/releases/latest).
-2. Put them in `<your vault>/.obsidian/plugins/home-project-manager/`.
-3. Reload Obsidian and enable the plugin under **Community plugins**.
+1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/frederic-am/home-project-manager/releases/latest).
+2. Put them in `<your vault>/.obsidian/plugins/home-project-manager/`. If the original plugin is already there, replace its files but keep `data.json`, which holds your settings.
+3. Restart Obsidian and enable **Home Project Manager** under **Community plugins**.
+
+> [!WARNING]
+> This version has the same plugin ID as the original, so the two can't be installed side by side. Installing or updating the original from **Community plugins** replaces this version.
+
+For the original version, see [Theron's repository](https://github.com/TheronWang/home-project-manager).
 
 ## How it works
 
@@ -290,18 +293,13 @@ By month. Term grouping only applies when your meetings folder has term subfolde
 
 ## Contributing
 
-Issues and pull requests are welcome. Before working on a large change, please [open an issue](https://github.com/TheronWang/home-project-manager/issues) to discuss it first.
+To contribute to the plugin itself, go to the [original repository](https://github.com/TheronWang/home-project-manager).
 
 **Development.** The plugin is a single CommonJS file with no build step:
 1. Clone the repo into `<test vault>/.obsidian/plugins/home-project-manager/`.
 2. Edit `main.js` or `styles.css`.
 3. Reload Obsidian, or use [Hot Reload](https://github.com/pjeby/hot-reload).
 
-**Releasing.**
-1. Bump `version` in `manifest.json` and add it to `versions.json`.
-2. Push a tag with the same version: `git tag 0.1.1 && git push origin 0.1.1`.
-3. The release workflow attaches `main.js`, `manifest.json` and `styles.css` to the GitHub release.
-
 ## License
 
-[MIT](LICENSE) © Theron
+[MIT](LICENSE) © Theron. This version keeps the same license.
