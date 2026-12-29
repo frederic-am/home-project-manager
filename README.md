@@ -38,7 +38,7 @@
 ## What is different
 
 - **Home page:** shorter cards, without the latest update or the shortcut. Sub-projects stay hidden unless a filter such as "Blocked" is on.
-- **Activity feeds:** on the home page, entries are grouped by day, then by project. Choosing an area, such as Work or Personal, filters the feed as well as the cards. In a project, the feed is always visible in a column on the right and includes the sub-projects, each named on its entries.
+- **Activity feeds:** on the home page, entries are grouped by day, then by project. Choosing an area, such as Work or Personal, filters the feed as well as the cards. In a project, the feed is always visible in a column on the right and includes the sub-projects, each named on its entries. Finished tasks are light lines instead of bubbles.
 - **Project page:** the title is inside the panel, sub-projects fit on one line, and the tiles filter tasks and decisions.
 - **Notes tab:** a file explorer, with folders first and notes below.
 - **Colors:** solid backgrounds instead of gradients, and one meaning per color: blue to act, yellow to watch, red to deal with, green for healthy or finished, violet to review.
@@ -188,7 +188,7 @@ Notes you already have named `YYYY-MM-DD - <Project name>` count as meetings too
 
 ### Finished tasks
 
-A task checked off with a `✅ YYYY-MM-DD` date appears in the feed as "Checked off N tasks" and counts toward the activity charts. The [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) plugin adds that date automatically when you check a task.
+A task checked off with a `✅ YYYY-MM-DD` date appears in the feed as a line with a green check and counts toward the activity charts. Click the line to unfold the full text, then the note's name to open it right at the task. The [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) plugin adds that date automatically when you check a task.
 
 ### Archiving
 

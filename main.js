@@ -55,6 +55,8 @@ const CLOSED = new Set(["done", "archived"]);
 const MEETING_NAME = /^(\d{4}-\d{2}-\d{2}) - (.+)$/;
 let SEMESTER_DIR = /^\d{4}-(Spring|Summer|Fall|Winter)$/;
 const DONE_SINCE = "Done since last time";
+// Finished tasks listed per project and day before "more".
+const DONE_LINES = 3;
 
 const DEFAULT_TEMPLATE = [
   `##### ${DONE_SINCE}`, "```project-done", "```", "",
@@ -409,15 +411,8 @@ function areaOf(p, projects) {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-// Headline, one-line preview and expandable detail for any entry. Done entries need no file read.
+// Headline, one-line preview and expandable detail for any entry with a note of its own.
 async function entryText(app, e) {
-  if (e.kind === "done") {
-    return {
-      headline: `Checked off ${plural(e.tasks.length, "task")}`,
-      preview: e.tasks.map(t => t.text).join(" · "),
-      rest: e.tasks.map(t => `- ${t.text} · [[${t.file.path.replace(/\.md$/, "")}|${t.file.basename}]]`).join("\n"),
-    };
-  }
   const body = await readBody(app, e.file);
   // A session note's done list is live, so count it from the data rather than the text.
   const live = e.primary[0] && body.includes("```project-done") ? sessionContext(e.primary[0], e.date).done.length : 0;
@@ -517,6 +512,16 @@ function cleanTask(t) {
     .replace(/[📅⏳🛫✅➕❌]️?\s*\d{4}-\d{2}-\d{2}/gu, "")
     .replace(/🔁️?[^📅⏳🛫✅➕❌]*/gu, "")
     .replace(/[🔺⏫🔼🔽⏬]️?/gu, "")
+    .trim();
+}
+
+// Task text without Markdown markup, for one-line display.
+function plainText(t) {
+  return t
+    .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|~~|==|`)(.+?)\1/g, "$2")
+    .replace(/(^|\s)[*_](\S(?:.*?\S)?)[*_](?=\s|[.,;:!?)]|$)/g, "$1$2")
     .trim();
 }
 
@@ -1628,7 +1633,61 @@ class PanelView extends MarkdownRenderChild {
     }
   }
 
+  projectChips(parent, e) {
+    for (const p of e.primary) {
+      const chip = el(parent, "span", "hp-proj-chip", p.name);
+      chip.setCssProps({ "--hp-accent": AREAS[p.area].color });
+      keyboard(chip, "link").addEventListener("click", ev => { ev.stopPropagation(); openFile(this.app, p.file, ev); });
+    }
+  }
+
+  // Finished tasks are a quiet list, not a bubble: a check mark and one line per task.
+  renderDone(parent, e, showProject) {
+    const item = el(parent, "div", "hp-entry hp-done");
+    item.setCssProps({ "--hp-kind": KINDS.done.color });
+    icon(el(item, "div", "hp-entry-rail"), "check", "hp-done-check").setAttribute("aria-label", KINDS.done.label);
+    const body = el(item, "div", "hp-done-body");
+    if (showProject) this.projectChips(el(body, "div", "hp-entry-meta"), e);
+    const key = `done:${this.projectKey(e)}:${e.date.format("YYYY-MM-DD")}`;
+    // One task too many isn't worth a button.
+    const shown = this.expanded.has(key) || e.tasks.length <= DONE_LINES + 1 ? e.tasks.length : DONE_LINES;
+    e.tasks.slice(0, shown).forEach(t => this.renderDoneLine(body, t));
+    if (shown === e.tasks.length) return;
+    const more = btn(body, `${e.tasks.length - shown} more`, "chevron-down", "hp-btn-ghost hp-done-more", () => {
+      this.expanded.add(key);
+      more.remove();
+      e.tasks.slice(shown).forEach(t => this.renderDoneLine(body, t));
+    });
+  }
+
+  // A click unfolds the full text in place; only the note's name leaves the page, straight to the task's line.
+  renderDoneLine(parent, t) {
+    const key = `done:${t.file.path}:${t.line}`;
+    const row = el(parent, "div", "hp-done-line");
+    const text = el(row, "div", "hp-done-text");
+    const src = btn(row, t.file.basename, "file-text", "hp-btn-ghost hp-done-src", ev => {
+      this.app.workspace.openLinkText(t.file.path, "", !!(ev.metaKey || ev.ctrlKey), { eState: { line: t.line } });
+    });
+    src.setAttribute("aria-label", "Open the note at this task");
+    const show = open => {
+      row.classList.toggle("is-open", open);
+      text.setAttribute("aria-expanded", String(open));
+      text.replaceChildren();
+      if (open) renderMd(this.app, t.text, text, t.file.path, this.inner);
+      else text.textContent = plainText(t.text);
+    };
+    keyboard(text).addEventListener("click", ev => {
+      if (ev.target.closest("a")) return;
+      const open = !this.expanded.has(key);
+      if (open) this.expanded.add(key);
+      else this.expanded.delete(key);
+      show(open);
+    });
+    show(this.expanded.has(key));
+  }
+
   renderEntry(parent, e, showProject) {
+    if (e.kind === "done") { this.renderDone(parent, e, showProject); return; }
     const kind = KINDS[e.kind];
     const item = el(parent, "div", `hp-entry kind-${e.kind}`);
     item.setCssProps({ "--hp-kind": kind.color });
@@ -1639,13 +1698,7 @@ class PanelView extends MarkdownRenderChild {
 
     const body = el(item, "div", "hp-entry-body");
     const meta = el(body, "div", "hp-entry-meta");
-    if (showProject) {
-      for (const p of e.primary) {
-        const chip = el(meta, "span", "hp-proj-chip", p.name);
-        chip.setCssProps({ "--hp-accent": AREAS[p.area].color });
-        keyboard(chip, "link").addEventListener("click", ev => { ev.stopPropagation(); openFile(this.app, p.file, ev); });
-      }
-    }
+    if (showProject) this.projectChips(meta, e);
     this.authorBadge(meta, e.author);
     el(meta, "span", "hp-time", e.hasTime ? e.date.format("HH:mm") : "");
 

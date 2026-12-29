@@ -27,6 +27,8 @@ This custom version is based on [Home Project Manager 0.1.2](https://github.com/
 | Grouping on the home page | By day | By day, then by project | Follow one project without mixing; each sub-project has its own group |
 | Choosing an area (Work, Personal...) | Filters the cards only | Filters the cards and the feed, sub-projects included | Follow only the activity of the chosen area |
 | Sub-project activity, in their project | Missing, except for programs | In the feed, with the project's own | Follow all the progress from the main project |
+| Finished tasks | A bubble saying "Checked off N tasks", with the names run together | One light line per task with a green check, no bubble and no author | See at once which task was finished, without filling the feed |
+| Clicking a finished task | Opens the first task's note, at the top | Unfolds the full text in place; the note's name below opens it right at the task | Don't get lost in a long note |
 | Place inside a project | A tab | A column on the right | Keep the feed always visible |
 
 Project feeds stay in chronological order.
