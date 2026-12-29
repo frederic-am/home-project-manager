@@ -385,6 +385,16 @@ async function readBody(app, file) {
   return raw.replace(/^---\r?\n(?:[\s\S]*?\r?\n)?---\r?\n?/, "").trim();
 }
 
+// A project's activity with that of its sub-projects, at any depth, newest first.
+function familyEntries(p, projects) {
+  const family = new Set([p]);
+  for (const q of family) {
+    projects.filter(c => c.parent.toLowerCase() === q.name.toLowerCase()).forEach(c => family.add(c));
+  }
+  const entries = new Set([...family].flatMap(q => q.entries));
+  return [...entries].sort((a, b) => b.date.valueOf() - a.date.valueOf());
+}
+
 // A sub-project without an area of its own belongs to its parent's.
 function areaOf(p, projects) {
   const seen = new Set();
@@ -1544,7 +1554,7 @@ class PanelView extends MarkdownRenderChild {
 
   // ----- feed -----
 
-  renderFeed(sec, entries, isHome = false) {
+  renderFeed(sec, entries, isHome = false, project = null) {
     const head = el(sec, "div", "hp-section-head");
     el(head, "h3", "hp-section-title", "Activity");
     const authors = ["all", ...new Set(entries.map(e => e.author))];
@@ -1561,7 +1571,7 @@ class PanelView extends MarkdownRenderChild {
     if (this.feedKind) this.filterBar(sec, KINDS[this.feedKind].label.toLowerCase(), () => { this.feedKind = null; this.render(); });
     const list = entries.filter(e => (author === "all" || e.author === author)
       && (!this.feedKind || e.kind === this.feedKind));
-    this.renderTimeline(el(sec, "div", "hp-feed"), list, isHome);
+    this.renderTimeline(el(sec, "div", "hp-feed"), list, isHome, project);
   }
 
   // Within each day, gather entries by project. Groups follow their most recent entry,
@@ -1584,7 +1594,8 @@ class PanelView extends MarkdownRenderChild {
   }
 
   // The home feed covers every project, so it groups by project and names it on each entry.
-  renderTimeline(container, entries, isHome = false) {
+  // A project's feed only names the sub-project an entry comes from.
+  renderTimeline(container, entries, isHome = false, project = null) {
     if (!entries.length) {
       el(container, "div", "hp-empty", this.feedKind ? "Nothing here." : "No updates yet. Use “Log”, or have an agent log one with the helper script.");
       return;
@@ -1607,7 +1618,7 @@ class PanelView extends MarkdownRenderChild {
         lastProject = this.projectKey(e);
         group = el(dayEl, "div", "hp-day-items hp-project-group");
       }
-      this.renderEntry(group, e, isHome);
+      this.renderEntry(group, e, isHome || (!!project && !e.primary.includes(project)));
     }
     if (entries.length > this.feedLimit) {
       btn(container, `Show more (${entries.length - this.feedLimit})`, "chevrons-down", "hp-btn-ghost hp-more", () => {
@@ -1683,6 +1694,9 @@ class PanelView extends MarkdownRenderChild {
     const scope = projectScope(this.app, p, data.projects);
     const tasks = countTasks(this.app, scope.taskFiles);
     const children = data.projects.filter(c => c.parent.toLowerCase() === p.name.toLowerCase());
+    // Activity includes the sub-projects; the tabs only hold the project's own files.
+    const feed = familyEntries(p, data.projects);
+    const last = feed.find(e => !e.date.isAfter(moment().endOf("day")));
 
     // Hero
     const hero = el(root, "div", `hp-page-hero is-${p.health}`);
@@ -1721,7 +1735,7 @@ class PanelView extends MarkdownRenderChild {
     if (!CLOSED.has(p.status)) this.nextAction(hero, p);
 
     const strip = el(hero, "div", "hp-page-strip");
-    this.sparkline(strip, p.entries, 16);
+    this.sparkline(strip, feed, 16);
     el(strip, "span", "hp-strip-label", "activity · last 16 weeks");
 
     // Stats
@@ -1759,10 +1773,10 @@ class PanelView extends MarkdownRenderChild {
     stat("Decisions", KINDS.decision.icon, KINDS.decision.color, this.feedKind === "decision", () => {
       this.feedKind = this.feedKind === "decision" ? null : "decision";
       this.render();
-    })(p.entries.filter(e => e.kind === "decision").length);
-    const updates = p.entries.filter(e => e.isUpdate).length;
+    })(feed.filter(e => e.kind === "decision").length);
+    const updates = feed.filter(e => e.isUpdate).length;
     stat(`Last activity · ${updates} update${updates === 1 ? "" : "s"}`, "clock",
-      p.stale ? "var(--hp-yellow-mark)" : "var(--text-muted)")(p.last ? relTime(p.last) : "never");
+      p.stale && (!last || last === p.last) ? "var(--hp-yellow-mark)" : "var(--text-muted)")(last ? relTime(last) : "never");
 
     // Sub-projects: one line of links by default; the cards open on demand.
     if (children.length) this.renderSubProjects(root, p, this.ordered(children));
@@ -1791,7 +1805,7 @@ class PanelView extends MarkdownRenderChild {
     else this.renderMeetings(body, scope.meetings, p);
 
     const activity = el(columns, "aside", "hp-project-activity");
-    this.renderFeed(activity, p.entries);
+    this.renderFeed(activity, feed, false, p);
   }
 
   tab() { return ["meetings", "tasks", "notes"].includes(this.st.projectTab) ? this.st.projectTab : "meetings"; }

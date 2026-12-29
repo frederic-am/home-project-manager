@@ -22,10 +22,11 @@ This custom version is based on [Home Project Manager 0.1.2](https://github.com/
 | Element | Original | Custom version | Why |
 | --- | --- | --- | --- |
 | Order on the home page | Who, project, type | Project, who | See first which project it is about |
-| Order inside a project | Who, type (and project if it has sub-projects) | Who | The project name is redundant once you are in it |
+| Order inside a project | Who, type (and project if it has sub-projects) | Who, after the sub-project's name when the entry comes from one | The project name is redundant once you are in it |
 | Entry type (decision, note...) | Written out | Icon on the left only | Lighten each entry |
 | Grouping on the home page | By day | By day, then by project | Follow one project without mixing; each sub-project has its own group |
 | Choosing an area (Work, Personal...) | Filters the cards only | Filters the cards and the feed, sub-projects included | Follow only the activity of the chosen area |
+| Sub-project activity, in their project | Missing, except for programs | In the feed, with the project's own | Follow all the progress from the main project |
 | Place inside a project | A tab | A column on the right | Keep the feed always visible |
 
 Project feeds stay in chronological order.
