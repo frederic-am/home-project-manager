@@ -385,6 +385,18 @@ async function readBody(app, file) {
   return raw.replace(/^---\r?\n(?:[\s\S]*?\r?\n)?---\r?\n?/, "").trim();
 }
 
+// A sub-project without an area of its own belongs to its parent's.
+function areaOf(p, projects) {
+  const seen = new Set();
+  while (p.area === "other" && p.parent && !seen.has(p)) {
+    seen.add(p);
+    const parent = projects.find(x => x.name.toLowerCase() === p.parent.toLowerCase());
+    if (!parent) break;
+    p = parent;
+  }
+  return p.area;
+}
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // Headline, one-line preview and expandable detail for any entry. Done entries need no file read.
@@ -1216,7 +1228,10 @@ class PanelView extends MarkdownRenderChild {
 
     const main = el(root, "div", "hp-main");
     this.renderProjects(el(main, "section", "hp-col hp-col-projects"), data);
-    this.renderFeed(el(main, "section", "hp-col hp-col-feed"), data.entries, true);
+    // The area picked above the cards also filters the feed (renderProjects has checked it still exists).
+    const feed = this.st.area === "all" ? data.entries
+      : data.entries.filter(e => e.primary.some(p => areaOf(p, data.projects) === this.st.area));
+    this.renderFeed(el(main, "section", "hp-col hp-col-feed"), feed, true);
   }
 
   renderProjects(sec, data) {
@@ -1533,16 +1548,18 @@ class PanelView extends MarkdownRenderChild {
     const head = el(sec, "div", "hp-section-head");
     el(head, "h3", "hp-section-title", "Activity");
     const authors = ["all", ...new Set(entries.map(e => e.author))];
+    // The author picked elsewhere may have nothing here: show everyone rather than an empty feed.
+    const author = authors.includes(this.st.feedAuthor) ? this.st.feedAuthor : "all";
     if (authors.length > 2) {
       const seg = el(head, "div", "hp-seg");
       for (const a of authors) {
-        const b = el(seg, "button", "hp-seg-btn" + (this.st.feedAuthor === a ? " is-active" : ""), a === "all" ? "All" : a);
+        const b = el(seg, "button", "hp-seg-btn" + (author === a ? " is-active" : ""), a === "all" ? "All" : a);
         if (a !== "all") b.setCssProps({ "--hp-accent": authorColor(a) });
         b.addEventListener("click", () => this.update({ feedAuthor: a }));
       }
     }
     if (this.feedKind) this.filterBar(sec, KINDS[this.feedKind].label.toLowerCase(), () => { this.feedKind = null; this.render(); });
-    const list = entries.filter(e => (this.st.feedAuthor === "all" || e.author === this.st.feedAuthor)
+    const list = entries.filter(e => (author === "all" || e.author === author)
       && (!this.feedKind || e.kind === this.feedKind));
     this.renderTimeline(el(sec, "div", "hp-feed"), list, isHome);
   }
