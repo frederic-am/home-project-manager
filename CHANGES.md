@@ -57,7 +57,7 @@ Project feeds stay in chronological order.
 | Labels that open a menu | No sign that they can be clicked | Small arrow | Show where to click |
 | Keyboard | Cards, tiles and labels were mouse only | Tab to move, Enter to open | Use the plugin without a mouse |
 
-The color code is inspired by Jira, Trello and Asana:
+The color code is inspired by other project management software:
 
 | Color | Meaning | Examples |
 | --- | --- | --- |
