@@ -69,6 +69,7 @@ const DEFAULT_TEMPLATE = [
 const DEFAULT_SETTINGS = {
   // view state
   author: "me", area: "all", focus: null, showClosed: false, feedAuthor: "all", sortMode: "smart", order: [], logMode: "quick",
+  feedFamily: [], // hub notes whose feed also shows the sub-projects
   // vault layout
   userName: "",
   homeNote: "Home.md",
@@ -1246,7 +1247,7 @@ class PanelView extends MarkdownRenderChild {
     // The area picked above the cards also filters the feed (renderProjects has checked it still exists).
     const feed = this.st.area === "all" ? data.entries
       : data.entries.filter(e => e.primary.some(p => areaOf(p, data.projects) === this.st.area));
-    this.renderFeed(el(main, "section", "hp-col hp-col-feed"), feed, true);
+    this.renderFeed(el(main, "section", "hp-col hp-col-feed"), feed, { isHome: true });
   }
 
   renderProjects(sec, data) {
@@ -1559,9 +1560,22 @@ class PanelView extends MarkdownRenderChild {
 
   // ----- feed -----
 
-  renderFeed(sec, entries, isHome = false, project = null) {
+  // `family` is only set for a project with sub-projects: whether their entries are in the feed.
+  renderFeed(sec, entries, { isHome = false, project = null, family = null } = {}) {
     const head = el(sec, "div", "hp-section-head");
     el(head, "h3", "hp-section-title", "Activity");
+    if (family !== null) {
+      const toggle = el(head, "label", "hp-toggle");
+      const cb = el(toggle, "input");
+      cb.type = "checkbox";
+      cb.checked = family;
+      cb.addEventListener("change", () => {
+        const others = this.st.feedFamily.filter(path => path !== project.file.path);
+        this.update({ feedFamily: cb.checked ? [...others, project.file.path] : others });
+      });
+      el(toggle, "span", null, "Sub-projects");
+      toggle.setAttribute("aria-label", "Also show the activity of the sub-projects");
+    }
     const authors = ["all", ...new Set(entries.map(e => e.author))];
     // The author picked elsewhere may have nothing here: show everyone rather than an empty feed.
     const author = authors.includes(this.st.feedAuthor) ? this.st.feedAuthor : "all";
@@ -1576,7 +1590,9 @@ class PanelView extends MarkdownRenderChild {
     if (this.feedKind) this.filterBar(sec, KINDS[this.feedKind].label.toLowerCase(), () => { this.feedKind = null; this.render(); });
     const list = entries.filter(e => (author === "all" || e.author === author)
       && (!this.feedKind || e.kind === this.feedKind));
-    this.renderTimeline(el(sec, "div", "hp-feed"), list, isHome, project);
+    const feed = el(sec, "div", "hp-feed");
+    if (!entries.length && family === false) el(feed, "div", "hp-empty", "Nothing in this project itself yet. Check “Sub-projects” to see theirs.");
+    else this.renderTimeline(feed, list, isHome, project);
   }
 
   // Within each day, gather entries by project. Groups follow their most recent entry,
@@ -1747,8 +1763,10 @@ class PanelView extends MarkdownRenderChild {
     const scope = projectScope(this.app, p, data.projects);
     const tasks = countTasks(this.app, scope.taskFiles);
     const children = data.projects.filter(c => c.parent.toLowerCase() === p.name.toLowerCase());
-    // Activity includes the sub-projects; the tabs only hold the project's own files.
-    const feed = familyEntries(p, data.projects);
+    // Activity covers the sub-projects on demand; the tabs only hold the project's own files.
+    const family = children.length ? this.st.feedFamily.includes(p.file.path) : null;
+    const feed = family ? familyEntries(p, data.projects)
+      : family === false ? p.entries.filter(e => e.primary.includes(p)) : p.entries;
     const last = feed.find(e => !e.date.isAfter(moment().endOf("day")));
 
     // Hero
@@ -1858,7 +1876,7 @@ class PanelView extends MarkdownRenderChild {
     else this.renderMeetings(body, scope.meetings, p);
 
     const activity = el(columns, "aside", "hp-project-activity");
-    this.renderFeed(activity, feed, false, p);
+    this.renderFeed(activity, feed, { project: p, family });
   }
 
   tab() { return ["meetings", "tasks", "notes"].includes(this.st.projectTab) ? this.st.projectTab : "meetings"; }
@@ -2322,6 +2340,7 @@ module.exports = class HomeProjectManagerPlugin extends Plugin {
     const saved = (await this.loadData()) || {};
     this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
     if (!Array.isArray(this.settings.areas)) this.settings.areas = DEFAULT_SETTINGS.areas.map(a => ({ ...a }));
+    if (!Array.isArray(this.settings.feedFamily)) this.settings.feedFamily = [];
     applyConfig(this.settings);
     this.addSettingTab(new HomeSettingTab(this.app, this));
     this.views = new Set();
@@ -2364,6 +2383,11 @@ module.exports = class HomeProjectManagerPlugin extends Plugin {
           DONE_INDEX.delete(path);
           DONE_INDEX.set(file.path + path.slice(oldPath.length), v);
         }
+      }
+      // Projects keep their feed choice when they are renamed, moved or archived.
+      if (this.settings.feedFamily.includes(oldPath)) {
+        this.settings.feedFamily = this.settings.feedFamily.map(path => (path === oldPath ? file.path : path));
+        this.saveSettings();
       }
       this.refreshSoon();
     }));
